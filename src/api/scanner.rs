@@ -526,71 +526,6 @@ pub struct ScanConfiguration {
 /// must keep going for a cancelled scan to finish. A closed Dart stream (callback
 /// `Err`) cancels the scan, and later events are read but not delivered. **Scans cancel
 /// on a closed stream**; sends deliberately continue (see `send_transaction`).
-// Normalize the raw event snapshot before conversion, just as paginated reads do.
-// Database I/O runs off the async runtime and never holds a connection over network I/O.
-async fn map_history_event(event: ProcessingEvent) -> Result<Option<ScanEventDto>> {
-    match event {
-        ProcessingEvent::TransactionsReady(e) if !e.transactions.is_empty() => {
-            tokio::task::spawn_blocking(move || {
-                let conn = get_db_connection()?;
-                let transactions = e
-                    .transactions
-                    .into_iter()
-                    .map(|tx| crate::api::transactions::history_dto(&conn, tx))
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(Some(ScanEventDto::TransactionsReady(
-                    TransactionsReadyDto {
-                        account_id: e.account_id,
-                        transactions,
-                        block_height: e.block_height,
-                        is_initial_sync: e.is_initial_sync,
-                        abandoned_then_mined_ids: None,
-                    },
-                )))
-            })
-            .await?
-        }
-        ProcessingEvent::TransactionsUpdated(e) if !e.updated_transactions.is_empty() => {
-            tokio::task::spawn_blocking(move || {
-                let conn = get_db_connection()?;
-                let updated_transactions = e
-                    .updated_transactions
-                    .into_iter()
-                    .map(|tx| crate::api::transactions::history_dto(&conn, tx))
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(Some(ScanEventDto::TransactionsUpdated(
-                    TransactionsUpdatedDto {
-                        account_id: e.account_id,
-                        updated_transactions,
-                        abandoned_then_mined_ids: None,
-                    },
-                )))
-            })
-            .await?
-        }
-        ProcessingEvent::ReorgDetected(e) if !e.reorganized_displayed_transactions.is_empty() => {
-            tokio::task::spawn_blocking(move || {
-                let conn = get_db_connection()?;
-                let reorganized_transactions = e
-                    .reorganized_displayed_transactions
-                    .into_iter()
-                    .map(|tx| crate::api::transactions::history_dto(&conn, tx))
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(Some(ScanEventDto::ReorgDetected(ReorgDetectedDto {
-                    account_id: e.account_id,
-                    reorg_from_height: e.reorg_from_height,
-                    new_height: e.new_height,
-                    blocks_rolled_back: e.blocks_rolled_back,
-                    cancelled_transaction_ids: e.cancelled_transaction_ids,
-                    reorganized_transactions,
-                })))
-            })
-            .await?
-        }
-        other => Ok(map_processing_event(other)),
-    }
-}
-
 async fn run_forwarder<F>(
     mut rx: EventReceiver,
     cancel_token: CancellationToken,
@@ -602,17 +537,8 @@ where
     let mut terminal = None;
     let mut sink_open = true;
     while let Some(event) = rx.recv().await {
-        let dto = match map_history_event(event).await {
-            Ok(Some(dto)) => dto,
-            Ok(None) => continue,
-            Err(error) => {
-                terminal = Some(ScanEventDto::Error(format!(
-                    "Failed to read wallet history: {error:#}"
-                )));
-                cancel_token.cancel();
-                sink_open = false;
-                continue;
-            }
+        let Some(dto) = map_processing_event(event) else {
+            continue;
         };
         if is_terminal(&dto) {
             if !matches!(terminal, Some(ScanEventDto::Error(_))) {
@@ -1656,6 +1582,85 @@ mod tests {
         };
         assert_eq!(reorg.reorg_from_height, 95);
         assert_eq!(reorg.cancelled_transaction_ids, vec!["tx-1", "tx-2"]);
+    }
+
+    /// Presentation metadata is unavailable for these snapshots: they refer to an
+    /// account with no database setup. All three event types must still retain
+    /// their legacy rows, and delivery must continue to the next event.
+    #[tokio::test]
+    async fn forwarder_preserves_empty_and_nonempty_history_snapshots_without_enrichment() {
+        use minotari_wallet::transactions::displayed_transaction_processor::DisplayedTransactionBuilder;
+        use minotari_wallet::transactions::TransactionDisplayStatus;
+        use tari_common_types::types::FixedHash;
+        use tari_transaction_components::MicroMinotari;
+
+        let mut row = DisplayedTransactionBuilder::new()
+            .account_id(i64::MAX)
+            .credits_and_debits(MicroMinotari(0), MicroMinotari(1020))
+            .fee(Some(MicroMinotari(20)))
+            .build(42_u64.into())
+            .unwrap();
+        // Rejected sends need no abandonment lookup either, so this test is
+        // independent of the process's wallet/database state.
+        row.status = TransactionDisplayStatus::Rejected;
+        row.details.sent_payrefs = vec![FixedHash::from([7_u8; 32])];
+        let mut neighbour = row.clone();
+        neighbour.id = 43_u64.into();
+        let (tx, rx) = mpsc::unbounded_channel();
+        for rows in [Vec::new(), vec![row, neighbour]] {
+            tx.send(ProcessingEvent::TransactionsReady(
+                DisplayedTransactionsEvent {
+                    account_id: i64::MAX,
+                    transactions: rows.clone(),
+                    block_height: None,
+                    is_initial_sync: true,
+                },
+            ))
+            .unwrap();
+            tx.send(ProcessingEvent::TransactionsUpdated(
+                TransactionsUpdatedEvent {
+                    account_id: i64::MAX,
+                    updated_transactions: rows.clone(),
+                },
+            ))
+            .unwrap();
+            let ProcessingEvent::ReorgDetected(mut reorg) = reorg_event() else {
+                unreachable!()
+            };
+            reorg.reorganized_displayed_transactions = rows;
+            tx.send(ProcessingEvent::ReorgDetected(reorg)).unwrap();
+        }
+        tx.send(progress_event()).unwrap();
+        tx.send(completed_event()).unwrap();
+        drop(tx);
+        let token = CancellationToken::new();
+        let sink = FakeSink::new(false);
+        let terminal =
+            run_forwarder(EventReceiver::Unbounded(rx), token.clone(), sink.callback()).await;
+        assert!(matches!(terminal, Some(ScanEventDto::Completed { .. })));
+        assert!(!token.is_cancelled());
+        let got = sink.received.lock().unwrap();
+        assert_eq!(got.len(), 7);
+        for (index, event) in got[..6].iter().enumerate() {
+            let rows = match (index % 3, event) {
+                (0, ScanEventDto::TransactionsReady(event)) => &event.transactions,
+                (1, ScanEventDto::TransactionsUpdated(event)) => &event.updated_transactions,
+                (2, ScanEventDto::ReorgDetected(event)) => &event.reorganized_transactions,
+                _ => panic!("history event order changed"),
+            };
+            if index < 3 {
+                assert!(rows.is_empty());
+            } else {
+                assert_eq!(
+                    rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                    ["42", "43"]
+                );
+                assert_eq!(rows[0].amount, 1020);
+                assert_eq!(rows[0].fee.as_ref().unwrap().amount, 20);
+                assert_eq!(rows[0].payrefs, [FixedHash::from([7_u8; 32]).to_string()]);
+            }
+        }
+        assert!(matches!(got[6], ScanEventDto::Progress { .. }));
     }
 
     /// A closed sink cancels the scan, but the forwarder keeps reading so a bounded

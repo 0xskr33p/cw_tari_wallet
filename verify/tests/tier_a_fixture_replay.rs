@@ -19,6 +19,7 @@
 
 use std::cell::RefCell;
 use std::sync::Mutex;
+use tari_utilities::ByteArray;
 
 use minotari_wallet_ffi::api::address::get_address;
 use minotari_wallet_ffi::api::balance::get_balance;
@@ -40,7 +41,7 @@ use minotari_wallet_ffi::api::send_transaction::{
     SendResultDto, SendTransactionEvent, TransactionStage,
 };
 use minotari_wallet_ffi::api::signing::{sign_message, verify_message};
-use minotari_wallet_ffi::api::transactions::get_transactions;
+use minotari_wallet_ffi::api::transactions::{get_transaction_history, get_transactions};
 use minotari_wallet_ffi::api::wallet::{
     change_passphrase, import_wallet_from_keys, list_wallets, restore_wallet,
 };
@@ -931,9 +932,10 @@ fn send_all_sweeps_the_quoted_amount() {
         .expect("send-all")
         .transaction;
 
-    // The recipient amount and signed kernel fee are separate in the history.
+    // The legacy send amount retains the complete debit.
     assert_eq!(
-        sent.amount, estimate.amount_after_fee,
+        sent.amount,
+        estimate.amount_after_fee + estimate.fee,
         "pays what was quoted"
     );
     let balance = get_balance(FUNDED.to_string()).expect("balance");
@@ -989,8 +991,14 @@ fn send_all_at_a_rate_sweeps_the_quoted_amount() {
     let sent = sent.expect("send-all at 20").transaction;
 
     assert_eq!(kernel_fee, estimate.fee, "built at 20");
-    assert_eq!(sent.amount, estimate.amount_after_fee);
-    assert_eq!(sent.fee.as_ref().expect("verified fee").amount, kernel_fee);
+    assert_eq!(sent.amount, estimate.amount_after_fee + estimate.fee);
+    assert_eq!(sent.fee.as_ref().expect("legacy fee placeholder").amount, 0);
+    let display = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+    let row = display
+        .iter()
+        .find(|row| row.transaction.id == sent.id)
+        .unwrap();
+    assert_eq!(row.verified_fee.as_ref().unwrap().amount, kernel_fee);
     let balance = get_balance(FUNDED.to_string()).expect("balance");
     assert_eq!(balance.available, 0, "every output is spent");
 }
@@ -2034,7 +2042,6 @@ impl wiremock::Respond for MockChain {
             SyncUtxosByBlockResponseV0, SyncUtxosByBlockResponseV1,
         };
         use tari_utilities::hex::from_hex;
-        use tari_utilities::ByteArray;
         use wiremock::ResponseTemplate;
 
         let tip = self.tip();
@@ -2389,8 +2396,15 @@ fn confirmed_fee_ceiling_rejects_before_broadcast_and_releases_inputs() {
             .expect("retry with sufficient confirmed ceiling")
             .transaction;
         let kernel_fee = broadcast_kernel_fee(&server).await;
-        assert_eq!(result.amount, 100_000, "recipient amount excludes fee");
-        assert_eq!(result.fee.as_ref().expect("signed fee").amount, kernel_fee);
+        assert_eq!(
+            result.amount,
+            100_000 + kernel_fee,
+            "legacy amount includes fee"
+        );
+        assert_eq!(
+            result.fee.as_ref().expect("legacy fee placeholder").amount,
+            0
+        );
         let history = get_transactions(FUNDED.to_string(), 100, 0).unwrap();
         let saved = history
             .iter()
@@ -2400,7 +2414,67 @@ fn confirmed_fee_ceiling_rejects_before_broadcast_and_releases_inputs() {
             saved.amount, result.amount,
             "paginated history agrees with send result"
         );
-        assert_eq!(saved.fee.as_ref().unwrap().amount, kernel_fee);
+        let detailed = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+        let display = detailed
+            .iter()
+            .find(|tx| tx.transaction.id == result.id)
+            .unwrap();
+        assert_eq!(display.recipient_amount, Some(100_000));
+        assert_eq!(display.verified_fee.as_ref().unwrap().amount, kernel_fee);
+        assert!(display.recipient_verified);
+        let pool = minotari_wallet::db::init_db(funded.db.db_path.clone()).unwrap();
+        let conn = pool.get().unwrap();
+        let mut row = minotari_wallet::db::get_displayed_transaction_by_id(&conn, &result.id)
+            .unwrap()
+            .unwrap();
+        let original_counterparty = row.counterparty.clone();
+        let account = minotari_wallet::db::get_account_by_name(&conn, FUNDED)
+            .unwrap()
+            .unwrap();
+        row.counterparty = Some(
+            account
+                .get_address(
+                    tari_common::configuration::Network::Esmeralda,
+                    FUNDED_PASSPHRASE,
+                )
+                .unwrap(),
+        );
+        assert_ne!(row.counterparty, original_counterparty);
+        minotari_wallet::db::insert_displayed_transaction(&conn, &row).unwrap();
+        let forged = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+        let forged = forged
+            .iter()
+            .find(|tx| tx.transaction.id == result.id)
+            .unwrap();
+        assert!(
+            !forged.recipient_verified,
+            "display metadata must match the signed change output"
+        );
+        assert_eq!(forged.verified_fee.as_ref().unwrap().amount, kernel_fee);
+        row.counterparty = original_counterparty;
+        minotari_wallet::db::insert_displayed_transaction(&conn, &row).unwrap();
+        conn.execute(
+            "UPDATE completed_transactions SET serialized_transaction = ?1 WHERE id = ?2",
+            (
+                b"invalid json".as_slice(),
+                tari_common_types::transaction::TxId::from(result.id.parse::<u64>().unwrap())
+                    .as_i64_wrapped(),
+            ),
+        )
+        .unwrap();
+        let broken = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+        let row = broken
+            .iter()
+            .find(|tx| tx.transaction.id == result.id)
+            .unwrap();
+        assert_eq!(row.transaction.amount, result.amount);
+        assert!(row.verified_fee.is_none());
+        assert!(row.recipient_amount.is_none());
+        assert!(!row.recipient_verified);
+        assert_eq!(
+            get_transactions(FUNDED.to_string(), 100, 0).unwrap().len(),
+            history.len()
+        );
     });
 }
 
@@ -2456,8 +2530,217 @@ fn concrete_quotes_cover_memos_multiple_recipients_and_selected_priorities() {
             .transaction;
             let signed_fee = broadcast_kernel_fee(&broadcast).await;
             assert!(signed_fee <= quote.estimated_fee);
-            assert_eq!(result.amount, count as u64 * 100_000);
-            assert_eq!(result.fee.unwrap().amount, signed_fee);
+            assert_eq!(result.amount, count as u64 * 100_000 + signed_fee);
+            assert_eq!(result.fee.unwrap().amount, 0);
+            let rows = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+            let display = rows
+                .iter()
+                .find(|row| row.transaction.id == result.id)
+                .unwrap();
+            assert_eq!(display.recipient_amount, Some(count as u64 * 100_000));
+            assert_eq!(display.verified_fee.as_ref().unwrap().amount, signed_fee);
+            assert_eq!(display.recipient_verified, count == 1);
         });
     }
+}
+
+#[test]
+fn display_history_prefers_owned_output_blocks_and_preserves_legacy_rows() {
+    use minotari_wallet::models::OutputStatus;
+    use minotari_wallet::transactions::{TransactionDisplayStatus, TransactionOutput};
+    use tari_common_types::{payment_reference::generate_payment_reference, types::FixedHash};
+    use tari_transaction_components::transaction_components::OutputType;
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let funded = with_funded_wallet();
+    let pool = minotari_wallet::db::init_db(funded.db.db_path.clone()).unwrap();
+    let conn = pool.get().unwrap();
+    let account = minotari_wallet::db::get_account_by_name(&conn, FUNDED)
+        .unwrap()
+        .unwrap();
+    let (hash, _block, height): (Vec<u8>, Vec<u8>, i64) = conn.query_row(
+        "SELECT output_hash, mined_in_block_hash, mined_in_block_height FROM outputs WHERE account_id = ?1 LIMIT 1",
+        [account.id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+    let height = u64::try_from(height).unwrap();
+    let output_hash = FixedHash::try_from(hash).unwrap();
+    let own_block = FixedHash::from([5_u8; 32]);
+    conn.execute(
+        "UPDATE outputs SET mined_in_block_hash = ?1 WHERE account_id = ?2 AND output_hash = ?3",
+        (own_block.as_bytes(), account.id, output_hash.as_bytes()),
+    )
+    .unwrap();
+    let mut tx =
+        minotari_wallet::db::get_displayed_transaction_by_id(&conn, &fixture::TX_ID.to_string())
+            .unwrap()
+            .unwrap();
+    tx.id = 999_u64.into();
+    tx.details.account_id = account.id;
+    tx.blockchain.block_height = height;
+    tx.blockchain.block_hash = FixedHash::zero();
+    tx.details.outputs = vec![TransactionOutput {
+        hash: output_hash,
+        amount: tx.amount,
+        status: OutputStatus::Unspent,
+        mined_in_block_height: height,
+        mined_in_block_hash: own_block,
+        output_type: OutputType::Standard,
+        is_change: false,
+    }];
+    minotari_wallet::db::insert_displayed_transaction(&conn, &tx).unwrap();
+    minotari_wallet::db::insert_scanned_tip_block(&conn, account.id, height as i64, &[9_u8; 32])
+        .unwrap();
+    let rows = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+    let row = rows.iter().find(|row| row.transaction.id == "999").unwrap();
+    assert_eq!(
+        row.confirmed_payrefs,
+        vec![generate_payment_reference(&own_block, &output_hash).to_string()]
+    );
+    assert_eq!(row.transaction.blockchain.block_height, height);
+    assert_eq!(row.transaction.amount, tx.amount.0);
+    // A stored nonzero hash can also be stale. Owned output metadata takes
+    // precedence in the opt-in view without rewriting the legacy snapshot.
+    let stale_block = FixedHash::from([9_u8; 32]);
+    tx.blockchain.block_hash = stale_block;
+    minotari_wallet::db::insert_displayed_transaction(&conn, &tx).unwrap();
+    let stale = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+    let row = stale
+        .iter()
+        .find(|row| row.transaction.id == "999")
+        .unwrap();
+    assert_eq!(
+        row.confirmed_payrefs,
+        vec![generate_payment_reference(&own_block, &output_hash).to_string()]
+    );
+    // Invalid optional block data must not discard the row or invent a reference.
+    conn.execute(
+        "UPDATE outputs SET mined_in_block_hash = ?1 WHERE account_id = ?2",
+        (vec![0_u8; 32], account.id),
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE scanned_tip_blocks SET hash = ?1 WHERE account_id = ?2",
+        (vec![1_u8; 3], account.id),
+    )
+    .unwrap();
+    let damaged = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+    assert!(damaged
+        .iter()
+        .find(|row| row.transaction.id == "999")
+        .unwrap()
+        .confirmed_payrefs
+        .is_empty());
+    tx.status = TransactionDisplayStatus::Reorganized;
+    minotari_wallet::db::insert_displayed_transaction(&conn, &tx).unwrap();
+    let reorg = get_transaction_history(FUNDED.to_string(), 100, 0).unwrap();
+    assert!(reorg
+        .iter()
+        .find(|row| row.transaction.id == "999")
+        .unwrap()
+        .confirmed_payrefs
+        .is_empty());
+}
+
+/// Optional SQL reads and malformed signed blobs may only remove their own
+/// verified metadata. Mandatory page failures remain errors, with safe retry.
+#[test]
+fn history_optional_read_failures_and_malformed_blobs_preserve_legacy_rows() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let funded = with_funded_wallet();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sent = runtime.block_on(async {
+        let node = wiremock::MockServer::start().await;
+        send_transaction_at_fee_limit_with_handler(
+            funded_send(
+                &funded,
+                vec![SendRecipient {
+                    address: funded.recipient.clone(),
+                    amount: 100_000,
+                    payment_id: None,
+                }],
+                false,
+                node.uri(),
+            ),
+            5,
+            100_000,
+            |_| {},
+        )
+        .await
+        .unwrap()
+        .transaction
+    });
+    let before = get_transaction_history(FUNDED.to_owned(), 100, 0).unwrap();
+    assert_eq!(before.len(), 1);
+    assert!(before[0].verified_fee.is_some());
+    assert!(before[0].recipient_verified);
+    let legacy = serde_json::to_value(TransactionSnapshot::from(&before[0].transaction)).unwrap();
+    let pool = minotari_wallet::db::init_db(funded.db.db_path.clone()).unwrap();
+    let conn = pool.get().unwrap();
+    conn.execute_batch("ALTER TABLE completed_transactions RENAME TO unavailable_completed")
+        .unwrap();
+    let unavailable = get_transaction_history(FUNDED.to_owned(), 100, 0).unwrap();
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(
+        serde_json::to_value(TransactionSnapshot::from(&unavailable[0].transaction)).unwrap(),
+        legacy
+    );
+    assert!(unavailable[0].verified_fee.is_none());
+    assert!(unavailable[0].recipient_amount.is_none());
+    assert!(!unavailable[0].recipient_verified);
+    conn.execute_batch("ALTER TABLE unavailable_completed RENAME TO completed_transactions")
+        .unwrap();
+    let id = tari_common_types::transaction::TxId::from(sent.id.parse::<u64>().unwrap())
+        .as_i64_wrapped();
+    let signed: Vec<u8> = conn
+        .query_row(
+            "SELECT serialized_transaction FROM completed_transactions WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    // Fixed generated corpus: lengths at storage/decoder edges, control bytes,
+    // invalid UTF-8, truncated JSON and syntactically valid wrong JSON shapes.
+    let mut corpus: Vec<Vec<u8>> = [0, 1, 31, 32, 255, 1024, 16_384]
+        .into_iter()
+        .map(|length| (0..length).map(|i| (i % 256) as u8).collect())
+        .collect();
+    corpus.extend([b"null".to_vec(), b"{}".to_vec(), b"[]".to_vec()]);
+    for end in [1, signed.len() / 2, signed.len() - 1] {
+        corpus.push(signed[..end].to_vec());
+    }
+    for blob in corpus {
+        conn.execute(
+            "UPDATE completed_transactions SET serialized_transaction = ?1 WHERE id = ?2",
+            (&blob, id),
+        )
+        .unwrap();
+        let rows = get_transaction_history(FUNDED.to_owned(), 100, 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            serde_json::to_value(TransactionSnapshot::from(&rows[0].transaction)).unwrap(),
+            legacy
+        );
+        assert!(rows[0].verified_fee.is_none());
+        assert!(rows[0].recipient_amount.is_none());
+        assert!(!rows[0].recipient_verified);
+    }
+    conn.execute(
+        "UPDATE completed_transactions SET serialized_transaction = ?1 WHERE id = ?2",
+        (&signed, id),
+    )
+    .unwrap();
+    conn.execute_batch("ALTER TABLE displayed_transactions RENAME TO unavailable_displayed")
+        .unwrap();
+    assert!(get_transaction_history(FUNDED.to_owned(), 100, 0).is_err());
+    conn.execute_batch("ALTER TABLE unavailable_displayed RENAME TO displayed_transactions")
+        .unwrap();
+    let recovered = get_transaction_history(FUNDED.to_owned(), 100, 0).unwrap();
+    assert_eq!(
+        recovered[0].verified_fee.as_ref().unwrap().amount,
+        before[0].verified_fee.as_ref().unwrap().amount
+    );
+    assert_eq!(recovered[0].recipient_amount, Some(100_000));
+    assert!(recovered[0].recipient_verified);
+    assert_eq!(
+        serde_json::to_value(TransactionSnapshot::from(&recovered[0].transaction)).unwrap(),
+        legacy
+    );
 }

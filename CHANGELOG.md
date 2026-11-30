@@ -42,15 +42,17 @@ diff) before the version is tagged.
 - `send_transaction_at_fee_limit`: check the signed kernel fee against the confirmed
   absolute maximum before broadcast; release reservations on refusal.
 
+- `get_transaction_history` and `TransactionHistoryDto`: an opt-in history view
+  with a legacy transaction, checked ledger debit, optional recipient amount and verified kernel fee,
+  confirmed payment references and a flag for safe single-recipient prefill.
+
 ### Fixed
-- Separate outgoing recipient amount and fee in send results, page reads and scan
-  events. Preserve the upstream debit/change ledger. Signed kernels supply local
-  fees; restored change memos require matching owned outputs and ledger totals.
-  Otherwise retain the known net debit with no fee. Consumers must not subtract
-  the displayed fee again.
-- Derive incoming PayRefs from received mined outputs and outgoing references from
-  recipient hashes and the actual mined block. Exclude change outputs from incoming
-  references; suppress references for unmined and rolled-back rows.
+- Preserve the v0.4.0 debit, fee and PayRef semantics of existing send, history
+  and scan APIs. Cake refreshes the opt-in history view after transaction events.
+- Isolate optional block/fee recovery failures to individual metadata fields.
+  Display enrichment cannot interrupt a scan or discard a history page.
+- Prefer account-owned output block hashes for the opt-in view. Incoming
+  references require received outputs, and restored memo hints remain unverified.
 - Include the abandoned send's required inputs in a resend quote, matching the
   selection used to sign the replacement.
 

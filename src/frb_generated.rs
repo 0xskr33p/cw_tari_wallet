@@ -38,7 +38,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1821641671;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -24553813;
 
 // Section: executor
 
@@ -1099,6 +1099,47 @@ fn wire__crate__api__base_node__get_tip_info_impl(
                         Ok(output_ok)
                     })()
                     .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__transactions__get_transaction_history_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "get_transaction_history",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_wallet_name = <String>::sse_decode(&mut deserializer);
+            let api_limit = <i64>::sse_decode(&mut deserializer);
+            let api_offset = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::transactions::get_transaction_history(
+                            api_wallet_name,
+                            api_limit,
+                            api_offset,
+                        )?;
+                        Ok(output_ok)
+                    })(),
                 )
             }
         },
@@ -2400,6 +2441,18 @@ impl SseDecode for Vec<crate::api::send_transaction::SendRecipient> {
     }
 }
 
+impl SseDecode for Vec<crate::api::transactions::TransactionHistoryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::transactions::TransactionHistoryDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for crate::api::logger::LogLevel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2862,6 +2915,28 @@ impl SseDecode for crate::api::base_node::TipInfo {
     }
 }
 
+impl SseDecode for crate::api::transactions::TransactionHistoryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_transaction =
+            <crate::api::transactions::DisplayedTransactionDto>::sse_decode(deserializer);
+        let mut var_netDebit = <Option<u64>>::sse_decode(deserializer);
+        let mut var_recipientAmount = <Option<u64>>::sse_decode(deserializer);
+        let mut var_verifiedFee =
+            <Option<crate::api::transactions::FeeInfoDto>>::sse_decode(deserializer);
+        let mut var_confirmedPayrefs = <Vec<String>>::sse_decode(deserializer);
+        let mut var_recipientVerified = <bool>::sse_decode(deserializer);
+        return crate::api::transactions::TransactionHistoryDto {
+            transaction: var_transaction,
+            net_debit: var_netDebit,
+            recipient_amount: var_recipientAmount,
+            verified_fee: var_verifiedFee,
+            confirmed_payrefs: var_confirmedPayrefs,
+            recipient_verified: var_recipientVerified,
+        };
+    }
+}
+
 impl SseDecode for crate::api::send_transaction::TransactionStage {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3022,55 +3097,61 @@ fn pde_ffi_dispatcher_primary_impl(
         25 => wire__crate__api__height__get_height_at_time_impl(port, ptr, rust_vec_len, data_len),
         26 => wire__crate__api__wallet__get_seed_words_impl(port, ptr, rust_vec_len, data_len),
         27 => wire__crate__api__base_node__get_tip_info_impl(port, ptr, rust_vec_len, data_len),
-        28 => {
+        28 => wire__crate__api__transactions__get_transaction_history_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        29 => {
             wire__crate__api__transactions__get_transactions_impl(port, ptr, rust_vec_len, data_len)
         }
-        29 => wire__crate__api__wallet__import_view_only_wallet_impl(
+        30 => wire__crate__api__wallet__import_view_only_wallet_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__wallet__import_wallet_from_keys_impl(
+        31 => wire__crate__api__wallet__import_wallet_from_keys_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__base_node__is_node_synced_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__wallet__list_wallets_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__db__lock_wallet_impl(port, ptr, rust_vec_len, data_len),
-        36 => {
+        33 => wire__crate__api__base_node__is_node_synced_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__wallet__list_wallets_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__db__lock_wallet_impl(port, ptr, rust_vec_len, data_len),
+        37 => {
             wire__crate__api__logger__logger_config_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        37 => wire__crate__api__wallet__rename_wallet_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__scanner__rescan_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__wallet__restore_wallet_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__wallet__reveal_seed_words_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__send_transaction__send_transaction_impl(
+        38 => wire__crate__api__wallet__rename_wallet_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__scanner__rescan_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__wallet__restore_wallet_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__wallet__reveal_seed_words_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__send_transaction__send_transaction_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__send_transaction__send_transaction_at_fee_impl(
+        43 => wire__crate__api__send_transaction__send_transaction_at_fee_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__send_transaction__send_transaction_at_fee_limit_impl(
+        44 => wire__crate__api__send_transaction__send_transaction_at_fee_limit_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        44 => wire__crate__api__db__set_database_path_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__signing__sign_message_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__scanner__start_scan_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__scanner__stop_scan_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__db__unlock_wallet_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__signing__verify_message_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__db__set_database_path_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__signing__sign_message_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__scanner__start_scan_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__scanner__stop_scan_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__db__unlock_wallet_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__signing__verify_message_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3098,9 +3179,9 @@ fn pde_ffi_dispatcher_sync_impl(
         9 => wire__crate__api__scanner__create_scan_handle_impl(ptr, rust_vec_len, data_len),
         11 => wire__crate__api__network__current_network_impl(ptr, rust_vec_len, data_len),
         13 => wire__crate__api__height__estimate_height_at_time_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__logger__init_logger_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__seeds__list_words_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__logger__set_log_level_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__logger__init_logger_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__seeds__list_words_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__logger__set_log_level_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3820,6 +3901,31 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::base_node::TipInfo>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::transactions::TransactionHistoryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.transaction.into_into_dart().into_dart(),
+            self.net_debit.into_into_dart().into_dart(),
+            self.recipient_amount.into_into_dart().into_dart(),
+            self.verified_fee.into_into_dart().into_dart(),
+            self.confirmed_payrefs.into_into_dart().into_dart(),
+            self.recipient_verified.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::transactions::TransactionHistoryDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::transactions::TransactionHistoryDto>
+    for crate::api::transactions::TransactionHistoryDto
+{
+    fn into_into_dart(self) -> crate::api::transactions::TransactionHistoryDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::send_transaction::TransactionStage {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -4216,6 +4322,16 @@ impl SseEncode for Vec<crate::api::send_transaction::SendRecipient> {
     }
 }
 
+impl SseEncode for Vec<crate::api::transactions::TransactionHistoryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::transactions::TransactionHistoryDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::logger::LogLevel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4592,6 +4708,21 @@ impl SseEncode for crate::api::base_node::TipInfo {
         <u64>::sse_encode(self.pruning_horizon, serializer);
         <u64>::sse_encode(self.pruned_height, serializer);
         <u64>::sse_encode(self.timestamp, serializer);
+    }
+}
+
+impl SseEncode for crate::api::transactions::TransactionHistoryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::transactions::DisplayedTransactionDto>::sse_encode(
+            self.transaction,
+            serializer,
+        );
+        <Option<u64>>::sse_encode(self.net_debit, serializer);
+        <Option<u64>>::sse_encode(self.recipient_amount, serializer);
+        <Option<crate::api::transactions::FeeInfoDto>>::sse_encode(self.verified_fee, serializer);
+        <Vec<String>>::sse_encode(self.confirmed_payrefs, serializer);
+        <bool>::sse_encode(self.recipient_verified, serializer);
     }
 }
 

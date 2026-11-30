@@ -6,8 +6,8 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `history_dto`, `restore_mined_block_hash`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `display_transaction`, `history_details`, `restore_mined_block_hash`, `signed_recipient_matches`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// List a page of the wallet's transactions, most recent first.
 ///
@@ -19,6 +19,15 @@ Future<List<DisplayedTransactionDto>> getTransactions(
         required PlatformInt64 limit,
         required PlatformInt64 offset}) =>
     RustLib.instance.api.crateApiTransactionsGetTransactions(
+        walletName: walletName, limit: limit, offset: offset);
+
+/// Read history with independently verified display metadata. Optional enrichment
+/// failures affect only their own fields. Mandatory page/database errors propagate.
+Future<List<TransactionHistoryDto>> getTransactionHistory(
+        {required String walletName,
+        required PlatformInt64 limit,
+        required PlatformInt64 offset}) =>
+    RustLib.instance.api.crateApiTransactionsGetTransactionHistory(
         walletName: walletName, limit: limit, offset: offset);
 
 /// Where a transaction sits on chain: `block_height`, a formatted `timestamp`
@@ -187,4 +196,48 @@ class FeeInfoDto {
           runtimeType == other.runtimeType &&
           amount == other.amount &&
           amountDisplay == other.amountDisplay;
+}
+
+/// An opt-in presentation of a history row. The embedded transaction retains the
+/// legacy values. Monetary values are integer microTari. A missing recipient
+/// amount or verified fee stays unknown. Confirmed references require chain data.
+class TransactionHistoryDto {
+  final DisplayedTransactionDto transaction;
+
+  /// Account inputs minus its credits, including fees. Unknown on invalid arithmetic.
+  final BigInt? netDebit;
+  final BigInt? recipientAmount;
+  final FeeInfoDto? verifiedFee;
+  final List<String> confirmedPayrefs;
+  final bool recipientVerified;
+
+  const TransactionHistoryDto({
+    required this.transaction,
+    this.netDebit,
+    this.recipientAmount,
+    this.verifiedFee,
+    required this.confirmedPayrefs,
+    required this.recipientVerified,
+  });
+
+  @override
+  int get hashCode =>
+      transaction.hashCode ^
+      netDebit.hashCode ^
+      recipientAmount.hashCode ^
+      verifiedFee.hashCode ^
+      confirmedPayrefs.hashCode ^
+      recipientVerified.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransactionHistoryDto &&
+          runtimeType == other.runtimeType &&
+          transaction == other.transaction &&
+          netDebit == other.netDebit &&
+          recipientAmount == other.recipientAmount &&
+          verifiedFee == other.verifiedFee &&
+          confirmedPayrefs == other.confirmedPayrefs &&
+          recipientVerified == other.recipientVerified;
 }

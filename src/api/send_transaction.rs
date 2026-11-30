@@ -575,7 +575,7 @@ where
         .take()
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
 
-    let mut sent = match sender
+    let sent = match sender
         .finalize_transaction_and_broadcast(signed_transaction, base_url)
         .await
     {
@@ -600,8 +600,7 @@ where
     }
 
     // The final event carries exactly what the call resolves to.
-    // Use the kernels we actually signed; no fallible post-broadcast database read.
-    crate::domain::history::normalize_local_send(&mut sent.displayed_transaction, actual_fee);
+    // Preserve the legacy debit/fee contract without a post-broadcast database read.
     let result = SendResultDto::from(sent);
     status_callback(SendTransactionEvent {
         stage: TransactionStage::Broadcasted,

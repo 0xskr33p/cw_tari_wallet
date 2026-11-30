@@ -190,6 +190,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SendRecipient> dco_decode_list_send_recipient(dynamic raw);
 
   @protected
+  List<TransactionHistoryDto> dco_decode_list_transaction_history_dto(
+      dynamic raw);
+
+  @protected
   LogLevel dco_decode_log_level(dynamic raw);
 
   @protected
@@ -270,6 +274,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TipInfo dco_decode_tip_info(dynamic raw);
+
+  @protected
+  TransactionHistoryDto dco_decode_transaction_history_dto(dynamic raw);
 
   @protected
   TransactionStage dco_decode_transaction_stage(dynamic raw);
@@ -469,6 +476,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       SseDeserializer deserializer);
 
   @protected
+  List<TransactionHistoryDto> sse_decode_list_transaction_history_dto(
+      SseDeserializer deserializer);
+
+  @protected
   LogLevel sse_decode_log_level(SseDeserializer deserializer);
 
   @protected
@@ -555,6 +566,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TipInfo sse_decode_tip_info(SseDeserializer deserializer);
+
+  @protected
+  TransactionHistoryDto sse_decode_transaction_history_dto(
+      SseDeserializer deserializer);
 
   @protected
   TransactionStage sse_decode_transaction_stage(SseDeserializer deserializer);
@@ -760,6 +775,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       List<SendRecipient> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_transaction_history_dto(
+      List<TransactionHistoryDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_log_level(LogLevel self, SseSerializer serializer);
 
   @protected
@@ -850,6 +869,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_tip_info(TipInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transaction_history_dto(
+      TransactionHistoryDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_transaction_stage(
