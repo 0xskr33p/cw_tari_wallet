@@ -353,13 +353,16 @@ pub fn get_transaction_history(
     offset: i64,
 ) -> Result<Vec<TransactionHistoryDto>> {
     let mut conn = get_db_connection()?;
-    let accounts = get_accounts(&mut conn, Some(&wallet_name))?;
+    let snapshot = conn.transaction()?;
+    let accounts = get_accounts(&snapshot, Some(&wallet_name))?;
     let account = accounts.first().ok_or(WalletError::NoAccounts)?;
-    let rows = get_displayed_transactions_paginated(&conn, account.id, limit, offset)?;
-    Ok(rows
+    let rows = get_displayed_transactions_paginated(&snapshot, account.id, limit, offset)?;
+    let page = rows
         .into_iter()
-        .map(|tx| history_details(&conn, tx))
-        .collect())
+        .map(|tx| history_details(&snapshot, tx))
+        .collect();
+    snapshot.commit()?;
+    Ok(page)
 }
 
 // Only metadata carried by an output of our saved signed transaction can
