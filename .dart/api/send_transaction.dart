@@ -127,6 +127,14 @@ Stream<SendTransactionEvent> sendTransactionAtFeeLimit(
     RustLib.instance.api.crateApiSendTransactionSendTransactionAtFeeLimit(
         details: details, feePerGram: feePerGram, maxFee: maxFee);
 
+/// Await the outcome of a fee-limited send, including any failure before broadcast.
+Future<SendResultDto> submitTransactionAtFeeLimit(
+        {required MultiSendTransactionDetails details,
+        required BigInt feePerGram,
+        required BigInt maxFee}) =>
+    RustLib.instance.api.crateApiSendTransactionSubmitTransactionAtFeeLimit(
+        details: details, feePerGram: feePerGram, maxFee: maxFee);
+
 /// Quote a concrete ordinary send using its recipients, memos and selected rate.
 /// No inputs are reserved and nothing is broadcast. The absolute fee is conservative;
 /// `send_transaction_at_fee_limit` checks the signed fee again before broadcast.

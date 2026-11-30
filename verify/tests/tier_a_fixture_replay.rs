@@ -2377,9 +2377,13 @@ fn confirmed_fee_ceiling_rejects_before_broadcast_and_releases_inputs() {
                 server.uri(),
             )
         };
-        let error = send_transaction_at_fee_limit_with_handler(details(), 5, 1, |_| {})
-            .await
-            .expect_err("signed fee exceeds the confirmed ceiling");
+        let error = minotari_wallet_ffi::api::send_transaction::submit_transaction_at_fee_limit(
+            details(),
+            5,
+            1,
+        )
+        .await
+        .expect_err("signed fee exceeds the confirmed ceiling");
         assert!(error.to_string().contains("confirmed maximum"), "{error}");
         assert!(
             server.received_requests().await.unwrap().is_empty(),
@@ -2823,6 +2827,14 @@ fn concrete_quote_releases_expired_reservations_and_preserves_a_live_owner() {
         assert_eq!(status(&live), "PENDING");
         let live_locks: i64 = conn.query_row("SELECT COUNT(*) FROM outputs WHERE status = 'LOCKED' AND locked_by_request_id = ?1", [&live], |row| row.get(0)).unwrap();
         assert_eq!(live_locks, 1);
+        // The legacy preview used while editing an amount also clears expired inputs.
+        let preview = reserve("preview-stale");
+        conn.execute("UPDATE outputs SET status = 'LOCKED', locked_by_request_id = ?1 WHERE account_id = ?2 AND status = 'UNSPENT'", (&preview, account.id)).unwrap();
+        conn.execute("UPDATE pending_transactions SET expires_at = '2000-01-01 00:00:00' WHERE id = ?1", [&preview]).unwrap();
+        let estimate = estimate_transaction_fee_for_outputs(4_000_000, 1, FeePriority::Medium, node.uri(), FUNDED.to_string()).await.unwrap();
+        assert_eq!(estimate.input_count, 2);
+        assert_eq!(status(&preview), "EXPIRED");
+        assert_eq!(status(&live), "PENDING");
         // Send-all must apply the same cleanup without releasing the live owner.
         let sweep = reserve("sweep-stale");
         conn.execute("UPDATE outputs SET status = 'LOCKED', locked_by_request_id = ?1 WHERE account_id = ?2 AND status = 'UNSPENT'", (&sweep, account.id)).unwrap();

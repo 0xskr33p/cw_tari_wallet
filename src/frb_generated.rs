@@ -38,7 +38,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -24553813;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 256962338;
 
 // Section: executor
 
@@ -2001,6 +2001,53 @@ fn wire__crate__api__scanner__stop_scan_impl(
         },
     )
 }
+fn wire__crate__api__send_transaction__submit_transaction_at_fee_limit_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "submit_transaction_at_fee_limit",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_details =
+                <crate::api::send_transaction::MultiSendTransactionDetails>::sse_decode(
+                    &mut deserializer,
+                );
+            let api_fee_per_gram = <u64>::sse_decode(&mut deserializer);
+            let api_max_fee = <u64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::send_transaction::submit_transaction_at_fee_limit(
+                                api_details,
+                                api_fee_per_gram,
+                                api_max_fee,
+                            )
+                            .await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__db__unlock_wallet_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3150,8 +3197,14 @@ fn pde_ffi_dispatcher_primary_impl(
         47 => wire__crate__api__signing__sign_message_impl(port, ptr, rust_vec_len, data_len),
         48 => wire__crate__api__scanner__start_scan_impl(port, ptr, rust_vec_len, data_len),
         49 => wire__crate__api__scanner__stop_scan_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__db__unlock_wallet_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__signing__verify_message_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__send_transaction__submit_transaction_at_fee_limit_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        51 => wire__crate__api__db__unlock_wallet_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__signing__verify_message_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

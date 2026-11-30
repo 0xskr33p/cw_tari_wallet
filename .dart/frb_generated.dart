@@ -82,7 +82,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.11.1';
 
   @override
-  int get rustContentHash => -24553813;
+  int get rustContentHash => 256962338;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -269,6 +269,11 @@ abstract class RustLibApi extends BaseApi {
       {required ScanHandle handle, required ScanConfiguration config});
 
   Future<void> crateApiScannerStopScan({required ScanHandle handle});
+
+  Future<SendResultDto> crateApiSendTransactionSubmitTransactionAtFeeLimit(
+      {required MultiSendTransactionDetails details,
+      required BigInt feePerGram,
+      required BigInt maxFee});
 
   Future<void> crateApiDbUnlockWallet(
       {required String dbPath,
@@ -1706,6 +1711,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<SendResultDto> crateApiSendTransactionSubmitTransactionAtFeeLimit(
+      {required MultiSendTransactionDetails details,
+      required BigInt feePerGram,
+      required BigInt maxFee}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_box_autoadd_multi_send_transaction_details(
+            details, serializer);
+        sse_encode_u_64(feePerGram, serializer);
+        sse_encode_u_64(maxFee, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 50, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_send_result_dto,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiSendTransactionSubmitTransactionAtFeeLimitConstMeta,
+      argValues: [details, feePerGram, maxFee],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta
+      get kCrateApiSendTransactionSubmitTransactionAtFeeLimitConstMeta =>
+          const TaskConstMeta(
+            debugName: "submit_transaction_at_fee_limit",
+            argNames: ["details", "feePerGram", "maxFee"],
+          );
+
+  @override
   Future<void> crateApiDbUnlockWallet(
       {required String dbPath,
       required String walletName,
@@ -1717,7 +1754,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(walletName, serializer);
         sse_encode_String(passphrase, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 50, port: port_);
+            funcId: 51, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
@@ -1746,7 +1783,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(signature, serializer);
         sse_encode_String(address, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 51, port: port_);
+            funcId: 52, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_bool,

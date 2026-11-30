@@ -757,6 +757,16 @@ pub async fn send_transaction_at_fee_limit(
     .await
 }
 
+/// Await the outcome of a fee-limited send, including any failure before broadcast.
+#[frb]
+pub async fn submit_transaction_at_fee_limit(
+    details: MultiSendTransactionDetails,
+    fee_per_gram: u64,
+    max_fee: u64,
+) -> Result<SendResultDto> {
+    send_transaction_at_fee_limit_with_handler(details, fee_per_gram, max_fee, |_| {}).await
+}
+
 /// Quote a concrete ordinary send using its recipients, memos and selected rate.
 /// No inputs are reserved and nothing is broadcast. The absolute fee is conservative;
 /// `send_transaction_at_fee_limit` checks the signed fee again before broadcast.

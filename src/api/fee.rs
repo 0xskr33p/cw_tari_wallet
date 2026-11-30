@@ -113,7 +113,7 @@ async fn estimate_fee(
     base_url: String,
     wallet_name: String,
 ) -> Result<FeeEstimate> {
-    let pool = fee_estimator_pool()?;
+    let pool = blocking(get_db_pool).await?;
     capped_estimate(
         pool,
         &base_url,
@@ -209,6 +209,7 @@ async fn capped_estimate(
 
     blocking(move || {
         let conn = pool.get()?;
+        release_expired_reservations(&conn);
         let account = get_account_by_name(&conn, &wallet_name)?
             .ok_or_else(|| anyhow!("Account with name '{}' not found", wallet_name))?;
 
