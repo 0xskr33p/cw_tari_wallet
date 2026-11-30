@@ -265,9 +265,9 @@ matrix gates:
   daily to surface new RUSTSEC advisories without waiting for a PR.
 - The git `sources` allow-list in [`deny.toml`](./deny.toml) permits exactly the
   `minotari-cli` git source; anything else is denied.
-- The `[advisories].ignore` list holds **only** transitive advisories with no safe
+- The `[advisories].ignore` list holds transitive advisories with no safe
   upgrade available (currently five *unmaintained* crates pulled by the Tari
-  stack). Before adding an entry, first try a semver-compatible
+  stack, including chrono also used by the timestamp adapter). Before adding an entry, first try a semver-compatible
   `cargo update -p <crate> --precise <patched>` — a lockfile bump that fixes the
   advisory is always preferred over an ignore (the bridge zero-diff guard proves it
   did not touch the contract). Revisit and prune the list on every `minotari` /

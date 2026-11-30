@@ -24,7 +24,7 @@
 version = 2
 yanked = "warn"
 # Pre-existing *unmaintained* advisories that originate entirely in transitive
-# dependencies pulled by the Tari / minotari stack. cargo-deny reports each as
+# dependencies pulled by the Tari / minotari stack, plus chrono used to adapt its timestamps. cargo-deny reports each as
 # `Solution: No safe upgrade is available!` — there is no semver-compatible
 # version that drops the advisory, so they cannot be remediated without an
 # upstream minotari/tari release that swaps the crate out. They are ignored so
@@ -65,6 +65,14 @@ ignore = [
     # hyper (fixed in futures 0.3.34 / hyper 1.12) and via wasm-timer, a wasm-only
     # dependency of reqwest-retry 0.7 in minotari-wallet-core, which has no fix.
     "RUSTSEC-2026-0441",
+    # All chrono versions are unmaintained. minotari timestamp types and
+    # file-rotate require it; replacing only this adapter cannot remove it.
+    # https://rustsec.org/advisories/RUSTSEC-2026-0543
+    "RUSTSEC-2026-0543",
+    # humantime is required by tari_common -> log4rs. All versions are
+    # unmaintained; removal requires an upstream logging dependency change.
+    # https://rustsec.org/advisories/RUSTSEC-2026-0542
+    "RUSTSEC-2026-0542",
 ]
 
 [bans]

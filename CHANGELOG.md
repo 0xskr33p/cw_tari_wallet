@@ -47,6 +47,8 @@ diff) before the version is tagged.
   confirmed payment references and a flag for safe single-recipient prefill.
 
 ### Fixed
+- Update curve25519-dalek and url to the RustSec-patched compatible releases.
+  Record the upstream chrono/humantime maintenance exceptions separately.
 - Preserve the v0.4.0 debit, fee and PayRef semantics of existing send, history
   and scan APIs. Cake refreshes the opt-in history view after transaction events.
 - Isolate optional block/fee recovery failures to individual metadata fields.
