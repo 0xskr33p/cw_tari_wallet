@@ -53,6 +53,8 @@ diff) before the version is tagged.
   Display enrichment cannot interrupt a scan or discard a history page.
 - Prefer account-owned output block hashes for the opt-in view. Incoming
   references require received outputs, and restored memo hints remain unverified.
+- Release expired reservations before concrete fee quotes and validate memo
+  sizes with the same upstream validator used by sends.
 - Include the abandoned send's required inputs in a resend quote, matching the
   selection used to sign the replacement.
 

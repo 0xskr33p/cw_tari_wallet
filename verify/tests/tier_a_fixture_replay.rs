@@ -2478,6 +2478,54 @@ fn confirmed_fee_ceiling_rejects_before_broadcast_and_releases_inputs() {
     });
 }
 
+/// Equality with the actual signed fee is accepted; one microTari below it is
+/// refused without broadcasting or retaining any of this attempt's reservations.
+#[test]
+fn confirmed_fee_ceiling_accepts_the_exact_boundary_and_rejects_one_below() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut actual_fee = None;
+    for case in 0..3 {
+        let funded = with_funded_wallet();
+        let before = spendable_outputs(&funded);
+        runtime.block_on(async {
+            let server = wiremock::MockServer::start().await;
+            let details = funded_send(
+                &funded,
+                vec![SendRecipient {
+                    address: funded.recipient.clone(),
+                    amount: 100_000,
+                    payment_id: None,
+                }],
+                false,
+                server.uri(),
+            );
+            let limit = match case {
+                0 => u64::MAX,
+                1 => actual_fee.unwrap() - 1,
+                _ => actual_fee.unwrap(),
+            };
+            let sent = send_transaction_at_fee_limit_with_handler(details, 5, limit, |_| {}).await;
+            if case == 1 {
+                assert!(sent.unwrap_err().to_string().contains("confirmed maximum"));
+                assert!(server.received_requests().await.unwrap().is_empty());
+                assert_eq!(spendable_outputs(&funded), before);
+            } else {
+                let sent = sent.unwrap();
+                let fee = broadcast_kernel_fee(&server).await;
+                assert_eq!(server.received_requests().await.unwrap().len(), 1);
+                assert_eq!(sent.transaction.amount, 100_000 + fee);
+                if case == 0 {
+                    assert!(fee > 0);
+                    actual_fee = Some(fee);
+                } else {
+                    assert_eq!(fee, limit, "the exact confirmed boundary must be accepted");
+                }
+            }
+        });
+    }
+}
+
 /// Quote the actual memo and recipient list at the selected rate, without locking funds.
 /// All sends stay on a local mock node; real signed kernels prove the upper bound.
 #[test]
@@ -2637,6 +2685,247 @@ fn display_history_prefers_owned_output_blocks_and_preserves_legacy_rows() {
         .unwrap()
         .confirmed_payrefs
         .is_empty());
+}
+
+#[test]
+fn concrete_quote_and_send_agree_at_the_memo_boundary() {
+    use minotari_wallet::transactions::one_sided_transaction::{total_recipient_amount, Recipient};
+    use tari_common::configuration::Network;
+    use tari_common_types::tari_address::TariAddress;
+    use tari_transaction_components::MicroMinotari;
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let funded = with_funded_wallet();
+    let recipient = TariAddress::from_base58(&funded.recipient).unwrap();
+    let boundary = (1..=256)
+        .take_while(|len| {
+            total_recipient_amount(
+                &[Recipient {
+                    address: recipient.clone(),
+                    amount: MicroMinotari(100_000),
+                    payment_id: Some("x".repeat(*len)),
+                }],
+                Network::Esmeralda,
+            )
+            .is_ok()
+        })
+        .last()
+        .unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let node = wiremock::MockServer::start().await;
+        let details = |length| {
+            funded_send(
+                &funded,
+                vec![SendRecipient {
+                    address: funded.recipient.clone(),
+                    amount: 100_000,
+                    payment_id: Some("x".repeat(length)),
+                }],
+                false,
+                node.uri(),
+            )
+        };
+        let before = spendable_outputs(&funded);
+        for length in [boundary + 1, 4096] {
+            assert!(estimate_send_fee(details(length), FeePriority::Medium)
+                .await
+                .is_err());
+            assert!(send_transaction_at_fee_limit_with_handler(
+                details(length),
+                5,
+                100_000,
+                |_| {}
+            )
+            .await
+            .is_err());
+            assert_eq!(spendable_outputs(&funded), before);
+        }
+        assert!(node
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .all(|request| {
+                serde_json::from_slice::<serde_json::Value>(&request.body)
+                    .ok()
+                    .and_then(|body| body.get("params")?.get("transaction").cloned())
+                    .is_none()
+            }));
+        let quote = estimate_send_fee(details(boundary), FeePriority::Medium)
+            .await
+            .unwrap();
+        let broadcast = wiremock::MockServer::start().await;
+        let mut send = details(boundary);
+        send.base_url = Some(broadcast.uri());
+        send_transaction_at_fee_limit_with_handler(
+            send,
+            quote.fee_per_gram,
+            quote.estimated_fee,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert!(broadcast_kernel_fee(&broadcast).await <= quote.estimated_fee);
+    });
+}
+
+#[test]
+fn concrete_quote_releases_expired_reservations_and_preserves_a_live_owner() {
+    use minotari_wallet::transactions::idempotency::{
+        IdempotencyBinding, IdempotencyOperation, RequestFingerprint,
+    };
+    use tari_transaction_components::MicroMinotari;
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let funded = with_funded_wallet();
+    let pool = minotari_wallet::db::init_db(funded.db.db_path.clone()).unwrap();
+    let conn = pool.get().unwrap();
+    let account = minotari_wallet::db::get_account_by_name(&conn, FUNDED)
+        .unwrap()
+        .unwrap();
+    let reserve = |key: &str| {
+        let operation = IdempotencyOperation::SendTransaction;
+        let binding = IdempotencyBinding::new(
+            Some(key.to_string()),
+            operation,
+            RequestFingerprint::new(operation),
+        );
+        minotari_wallet::db::create_pending_transaction(
+            &conn,
+            key,
+            &binding,
+            account.id,
+            true,
+            MicroMinotari(1_000_000),
+            MicroMinotari(0),
+            MicroMinotari(0),
+            chrono::Utc::now() + chrono::Duration::hours(1),
+        )
+        .unwrap()
+    };
+    let stale = reserve("quote-stale");
+    let live = reserve("quote-live");
+    conn.execute(
+        "UPDATE outputs SET status = 'LOCKED', locked_by_request_id = ?1 WHERE account_id = ?2",
+        (&stale, account.id),
+    )
+    .unwrap();
+    conn.execute("UPDATE outputs SET locked_by_request_id = ?1 WHERE id = (SELECT MIN(id) FROM outputs WHERE account_id = ?2)", (&live, account.id)).unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let node = node_with_fee_stats(&[]).await;
+        let details = || funded_send(&funded, vec![SendRecipient {
+            address: funded.recipient.clone(), amount: 4_000_000, payment_id: None,
+        }], false, node.uri());
+        assert!(estimate_send_fee(details(), FeePriority::Medium).await.is_err());
+        conn.execute("UPDATE pending_transactions SET expires_at = '2000-01-01 00:00:00' WHERE id = ?1", [&stale]).unwrap();
+        let quote = estimate_send_fee(details(), FeePriority::Medium).await.unwrap();
+        assert_eq!(quote.input_count, 2);
+        let status = |id: &str| conn.query_row("SELECT status FROM pending_transactions WHERE id = ?1", [id], |row| row.get::<_, String>(0)).unwrap();
+        assert_eq!(status(&stale), "EXPIRED");
+        assert_eq!(status(&live), "PENDING");
+        let live_locks: i64 = conn.query_row("SELECT COUNT(*) FROM outputs WHERE status = 'LOCKED' AND locked_by_request_id = ?1", [&live], |row| row.get(0)).unwrap();
+        assert_eq!(live_locks, 1);
+        // Send-all must apply the same cleanup without releasing the live owner.
+        let sweep = reserve("sweep-stale");
+        conn.execute("UPDATE outputs SET status = 'LOCKED', locked_by_request_id = ?1 WHERE account_id = ?2 AND status = 'UNSPENT'", (&sweep, account.id)).unwrap();
+        conn.execute("UPDATE pending_transactions SET expires_at = '2000-01-01 00:00:00' WHERE id = ?1", [&sweep]).unwrap();
+        assert_eq!(spendable_outputs(&funded), Some(2));
+        assert_eq!(status(&live), "PENDING");
+        assert_eq!(status(&sweep), "EXPIRED");
+    });
+}
+
+/// A database refusal during best-effort cleanup must not make locked inputs
+/// spendable. Removing the refusal allows the same request to recover safely.
+#[test]
+fn concrete_quote_cleanup_failure_preserves_locks_and_allows_recovery() {
+    use minotari_wallet::transactions::idempotency::{
+        IdempotencyBinding, IdempotencyOperation, RequestFingerprint,
+    };
+    use tari_transaction_components::MicroMinotari;
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let funded = with_funded_wallet();
+    let pool = minotari_wallet::db::init_db(funded.db.db_path.clone()).unwrap();
+    let conn = pool.get().unwrap();
+    let account = minotari_wallet::db::get_account_by_name(&conn, FUNDED)
+        .unwrap()
+        .unwrap();
+    let operation = IdempotencyOperation::SendTransaction;
+    let binding = IdempotencyBinding::new(
+        Some("cleanup-refused".to_string()),
+        operation,
+        RequestFingerprint::new(operation),
+    );
+    let reservation = minotari_wallet::db::create_pending_transaction(
+        &conn,
+        "cleanup-refused",
+        &binding,
+        account.id,
+        true,
+        MicroMinotari(6_000_000),
+        MicroMinotari(0),
+        MicroMinotari(0),
+        chrono::Utc::now() - chrono::Duration::hours(1),
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE outputs SET status = 'LOCKED', locked_by_request_id = ?1 WHERE account_id = ?2",
+        (&reservation, account.id),
+    )
+    .unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER refuse_expiry BEFORE UPDATE ON pending_transactions
+         WHEN NEW.status = 'EXPIRED' BEGIN SELECT RAISE(ABORT, 'test cleanup refusal'); END;",
+    )
+    .unwrap();
+    let locks = || {
+        conn.query_row(
+            "SELECT COUNT(*) FROM outputs WHERE status = 'LOCKED' AND locked_by_request_id = ?1",
+            [&reservation],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    let status = || {
+        conn.query_row(
+            "SELECT status FROM pending_transactions WHERE id = ?1",
+            [&reservation],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let node = node_with_fee_stats(&[]).await;
+        let details = || {
+            funded_send(
+                &funded,
+                vec![SendRecipient {
+                    address: funded.recipient.clone(),
+                    amount: 100_000,
+                    payment_id: None,
+                }],
+                false,
+                node.uri(),
+            )
+        };
+        assert!(estimate_send_fee(details(), FeePriority::Medium)
+            .await
+            .is_err());
+        assert_eq!(status(), "PENDING");
+        assert_eq!(locks(), 3);
+        assert!(node
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .all(|request| !String::from_utf8_lossy(&request.body).contains("submit_transaction")));
+        conn.execute_batch("DROP TRIGGER refuse_expiry").unwrap();
+        let quote = estimate_send_fee(details(), FeePriority::Medium)
+            .await
+            .unwrap();
+        assert!(quote.estimated_fee > 0);
+        assert_eq!(status(), "EXPIRED");
+        assert_eq!(locks(), 0);
+        assert_eq!(spendable_outputs(&funded), Some(3));
+    });
 }
 
 /// Optional SQL reads and malformed signed blobs may only remove their own

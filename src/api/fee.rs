@@ -2,7 +2,7 @@ use crate::api::config::{
     DEFAULT_BASE_URL, DEFAULT_CONFIRMATION_WINDOW, DEFAULT_NUM_OUTPUTS, MAX_FEE_PER_GRAM,
     SEND_FEE_PER_GRAM,
 };
-use crate::api::db::{blocking, get_db_pool};
+use crate::api::db::{blocking, get_db_pool, release_expired_reservations};
 use crate::api::error::WalletError;
 use crate::api::network::{parse_network, TariNetwork};
 use crate::domain::validation::{validate_fee_per_gram, validate_recipient};
@@ -19,6 +19,16 @@ use tari_common_types::tari_address::TariAddress;
 use tari_transaction_components::fee::Fee;
 use tari_transaction_components::weight::TransactionWeight;
 use tari_transaction_components::MicroMinotari;
+
+// Every wallet quote observes the same expired-reservation cleanup as a send.
+fn fee_estimator_pool() -> Result<SqlitePool> {
+    let pool = get_db_pool()?;
+    match pool.get() {
+        Ok(conn) => release_expired_reservations(&conn),
+        Err(_) => log::warn!("Could not check expired reservations before fee estimation"),
+    }
+    Ok(pool)
+}
 
 /// Desired confirmation speed for a transaction, trading fee against latency:
 /// `Slow` (cheapest), `Medium`, or `Fast` (most expensive).
@@ -103,7 +113,7 @@ async fn estimate_fee(
     base_url: String,
     wallet_name: String,
 ) -> Result<FeeEstimate> {
-    let pool = get_db_pool()?;
+    let pool = fee_estimator_pool()?;
     capped_estimate(
         pool,
         &base_url,
@@ -307,7 +317,7 @@ pub fn estimate_send_all_fee_at(
     let address = validate_recipient(network, &recipient_address, 0, true)?;
 
     // The estimator never contacts the node for a send-all quote.
-    let estimator = FeeEstimator::new(get_db_pool()?, DEFAULT_BASE_URL.to_string());
+    let estimator = FeeEstimator::new(fee_estimator_pool()?, DEFAULT_BASE_URL.to_string());
     let estimate = estimator
         .estimate_fees_send_all(
             &wallet_name,

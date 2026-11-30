@@ -783,16 +783,14 @@ pub async fn estimate_send_fee(
     )
     .await?;
     let output_size = estimated_output_size_for_recipients(&validated.recipients)?;
-    let amount = validated
-        .recipients
-        .iter()
-        .try_fold(0u64, |total, recipient| {
-            total
-                .checked_add(recipient.amount.0)
-                .ok_or_else(|| anyhow::anyhow!("Recipient total overflows"))
-        })?;
+    let amount = minotari_wallet::transactions::one_sided_transaction::total_recipient_amount(
+        &validated.recipients,
+        validated.network,
+    )?
+    .0;
     blocking(move || {
         let conn = pool.get()?;
+        release_expired_reservations(&conn);
         let account = minotari_wallet::db::get_account_by_name(&conn, &details.wallet_name)?
             .ok_or(WalletError::NoAccounts)?;
         // A resend must quote the same released inputs it will spend at signing.

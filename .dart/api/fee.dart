@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'network.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cap`, `capped_estimate`, `estimate_fee`, `node_rates`, `rate_for`, `sane_rates`
+// These functions are ignored because they are not marked as `pub`: `cap`, `capped_estimate`, `estimate_fee`, `fee_estimator_pool`, `node_rates`, `rate_for`, `sane_rates`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Estimate the fee to send `amount` (in **microTari**) at the given `priority`.
